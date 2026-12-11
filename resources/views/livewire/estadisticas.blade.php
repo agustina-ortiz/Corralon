@@ -14,7 +14,7 @@
         $filtrosActivos = collect([
             $filtro_corralon, $filtro_deposito, $fecha_desde, $fecha_hasta,
             $filtro_categoria_insumo, $filtro_categoria_maquinaria, $filtro_tipo_movimiento,
-            $filtro_tipo_destino, $filtro_destino_id, $filtro_area,
+            $filtro_tipo_destino, $filtro_destino_id, $filtro_destino_legajos, $filtro_area,
         ])->filter()->count();
     @endphp
     {{-- Sin overflow-hidden: recortaría el desplegable de tipos de movimiento --}}
@@ -60,9 +60,9 @@
                                    vacio="Todos los corralones" placeholder="Todos los corralones" />
                 </x-ui.campo>
                 <x-ui.campo etiqueta="Depósito" nombre="filtro_deposito">
-                    <x-ui.combobox nombre="filtro_deposito" wire:model.live="filtro_deposito"
-                                   :opciones="$depositos->mapWithKeys(fn ($d) => [$d->id => $d->deposito.' — '.($d->corralon->descripcion ?? 's/c')])->all()"
-                                   vacio="Todos los depósitos" placeholder="Todos los depósitos" />
+                    <x-ui.multiselect nombre="filtro_deposito" wire:model.live="filtro_deposito" :elegidos="$filtro_deposito"
+                                      :opciones="$depositos->mapWithKeys(fn ($d) => [$d->id => $d->deposito.' — '.($d->corralon->descripcion ?? 's/c')])->all()"
+                                      vacio="Todos los depósitos" plural="depósitos" />
                 </x-ui.campo>
                 <x-ui.campo etiqueta="Desde" nombre="fecha_desde">
                     <x-ui.input nombre="fecha_desde" type="date" wire:model.live="fecha_desde" />
@@ -71,71 +71,35 @@
                     <x-ui.input nombre="fecha_hasta" type="date" wire:model.live="fecha_hasta" />
                 </x-ui.campo>
                 <x-ui.campo etiqueta="Categoría de insumo" nombre="filtro_categoria_insumo">
-                    <x-ui.combobox nombre="filtro_categoria_insumo" wire:model.live="filtro_categoria_insumo" :opciones="$categoriasInsumos"
-                                   vacio="Todas las categorías" placeholder="Todas las categorías" />
+                    <x-ui.multiselect nombre="filtro_categoria_insumo" wire:model.live="filtro_categoria_insumo"
+                                      :elegidos="$filtro_categoria_insumo" :opciones="$categoriasInsumos"
+                                      vacio="Todas las categorías" plural="categorías" genero="f" />
                 </x-ui.campo>
                 <x-ui.campo etiqueta="Categoría de maquinaria" nombre="filtro_categoria_maquinaria">
-                    <x-ui.combobox nombre="filtro_categoria_maquinaria" wire:model.live="filtro_categoria_maquinaria" :opciones="$categoriasMaquinarias"
-                                   vacio="Todas las categorías" placeholder="Todas las categorías" />
+                    <x-ui.multiselect nombre="filtro_categoria_maquinaria" wire:model.live="filtro_categoria_maquinaria"
+                                      :elegidos="$filtro_categoria_maquinaria" :opciones="$categoriasMaquinarias"
+                                      vacio="Todas las categorías" plural="categorías" genero="f" />
                 </x-ui.campo>
-                {{-- Selección múltiple: casillas en un desplegable propio (el combobox elige uno solo) --}}
-                <div>
-                    <span id="rotulo-filtro_tipo_movimiento" class="block text-sm font-medium text-gray-700 mb-2">Tipo de movimiento</span>
-                    @php
-                        $tiposSeleccionados = collect($filtro_tipo_movimiento)->filter()->map(fn($v) => (int) $v);
-                        $nombresSeleccionados = $tiposMovimiento->whereIn('id', $tiposSeleccionados->all())->pluck('tipo_movimiento');
-                    @endphp
-                    <div class="relative" x-data="{ abierto: false }" @click.outside="abierto = false" @keydown.escape.window="abierto = false">
-                        <button type="button" @click="abierto = !abierto" aria-labelledby="rotulo-filtro_tipo_movimiento" :aria-expanded="abierto"
-                                class="{{ \App\Support\Tema::controlCombobox() }}">
-                            <span class="flex-1 truncate {{ $nombresSeleccionados->count() ? '' : 'text-gray-400' }}">
-                                @if($nombresSeleccionados->count() === 0)
-                                    Todos los tipos
-                                @elseif($nombresSeleccionados->count() === 1)
-                                    {{ $nombresSeleccionados->first() }}
-                                @else
-                                    {{ $nombresSeleccionados->count() }} tipos seleccionados
-                                @endif
-                            </span>
-                            <i class="fa-solid fa-chevron-down shrink-0 text-xs text-gray-400 transition-transform" :class="abierto && 'rotate-180'" aria-hidden="true"></i>
-                        </button>
-
-                        <div x-show="abierto" x-transition.opacity style="display: none"
-                             class="absolute z-30 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden">
-                            <div class="flex items-center justify-between px-3 py-2 border-b border-gray-100 bg-gray-50">
-                                <span class="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">Elegí uno o varios</span>
-                                @if($nombresSeleccionados->count() > 0)
-                                    <button type="button" wire:click="limpiarTiposMovimiento" class="text-[11px] font-medium text-gray-500 hover:text-gray-700">
-                                        Limpiar
-                                    </button>
-                                @endif
-                            </div>
-                            <div class="max-h-60 overflow-y-auto py-1">
-                                @forelse($tiposMovimiento as $tm)
-                                    <label class="flex items-center gap-2.5 px-3 py-2 text-sm text-gray-700 hover:bg-[#77BF43]/5 cursor-pointer">
-                                        <input type="checkbox" wire:model.live="filtro_tipo_movimiento" value="{{ $tm->id }}"
-                                               class="w-4 h-4 rounded text-[#77BF43] border-gray-300 focus:ring-[#77BF43]">
-                                        <span class="truncate" title="{{ $tm->tipo_movimiento }}">{{ $tm->tipo_movimiento }}</span>
-                                    </label>
-                                @empty
-                                    <p class="px-3 py-3 text-sm text-gray-400">No hay tipos disponibles</p>
-                                @endforelse
-                            </div>
-                        </div>
-                    </div>
-                    @if($nombresSeleccionados->count() > 1)
-                        <div class="flex flex-wrap gap-1 mt-2">
-                            @foreach($nombresSeleccionados as $nombre)
-                                <span class="inline-flex items-center px-2 py-0.5 text-[11px] font-medium text-[#4a7a2a] bg-[#77BF43]/10 rounded-full">{{ $nombre }}</span>
-                            @endforeach
-                        </div>
-                    @endif
-                </div>
+                <x-ui.campo etiqueta="Tipo de movimiento" nombre="filtro_tipo_movimiento">
+                    <x-ui.multiselect nombre="filtro_tipo_movimiento" wire:model.live="filtro_tipo_movimiento"
+                                      :elegidos="$filtro_tipo_movimiento"
+                                      :opciones="$tiposMovimiento->pluck('tipo_movimiento', 'id')->all()"
+                                      vacio="Todos los tipos" plural="tipos" />
+                </x-ui.campo>
                 <x-ui.campo etiqueta="Destino — Tipo" nombre="filtro_tipo_destino">
                     <x-ui.combobox nombre="filtro_tipo_destino" wire:model.live="filtro_tipo_destino" :opciones="$tiposDestino" :ordenar="false"
                                    vacio="Todos los destinos" placeholder="Todos los destinos" />
                 </x-ui.campo>
-                @if($filtro_tipo_destino)
+                {{-- Empleado: selección múltiple (casillas con buscador del servidor) --}}
+                @if($filtro_tipo_destino === 'empleado')
+                    <x-ui.campo etiqueta="Empleado" nombre="filtro_destino_legajos"
+                                :ayuda="$opcionesDestino->count() >= 50 ? 'Se muestran los primeros 50: refiná la búsqueda.' : null">
+                        <x-ui.multiselect nombre="filtro_destino_legajos" wire:model.live="filtro_destino_legajos"
+                                          :elegidos="$filtro_destino_legajos" :etiquetas="$empleadosElegidos"
+                                          :opciones="$opcionesDestino->map(fn ($op) => ['id' => $op['id'], 'nombre' => $op['label'], 'detalle' => $op['detalle'] ?: null])->all()"
+                                          buscar-en="filtro_destino_busqueda" vacio="Todos los empleados" plural="empleados" />
+                    </x-ui.campo>
+                @elseif($filtro_tipo_destino)
                     @php
                         // Resultados de la búsqueda (hasta 50) + el elegido, para que el botón lo muestre aunque no esté entre ellos.
                         $opcionesRegistro = $opcionesDestino->map(fn ($op) => ['id' => $op['id'], 'nombre' => $op['label'], 'detalle' => $op['detalle'] ?: null]);

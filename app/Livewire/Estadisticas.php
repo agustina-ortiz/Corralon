@@ -32,11 +32,14 @@ class Estadisticas extends Component
 
     // Filtros globales de la solapa
     public $filtro_corralon = '';
-    public $filtro_deposito = '';
+    /** Multi-selección: IDs de depósitos a incluir (vacío = todos los permitidos) */
+    public array $filtro_deposito = [];
     public $fecha_desde = '';
     public $fecha_hasta = '';
-    public $filtro_categoria_insumo = '';
-    public $filtro_categoria_maquinaria = '';
+    /** Multi-selección: IDs de categorías de insumo (vacío = todas) */
+    public array $filtro_categoria_insumo = [];
+    /** Multi-selección: IDs de categorías de maquinaria (vacío = todas) */
+    public array $filtro_categoria_maquinaria = [];
     /** Multi-selección: IDs de tipos de movimiento a incluir (vacío = todos) */
     public array $filtro_tipo_movimiento = [];
 
@@ -44,6 +47,8 @@ class Estadisticas extends Component
     // Para secretaría se habilita además el filtro de área.
     public $filtro_tipo_destino = '';      // '', 'vehiculo', 'evento', 'empleado', 'secretaria'
     public $filtro_destino_id = '';        // id del registro elegido (secretaría => id_secretaria)
+    /** Multi-selección: legajos elegidos cuando el tipo de destino es Empleado */
+    public array $filtro_destino_legajos = [];
     public $filtro_destino_busqueda = '';  // texto del buscador del desplegable
     public $filtro_area = '';
 
@@ -69,13 +74,14 @@ class Estadisticas extends Component
 
     public function updatingFiltroCorralon(): void
     {
-        $this->filtro_deposito = '';
+        $this->filtro_deposito = [];
     }
 
     /** Al cambiar el tipo de destino se descarta el registro elegido y el área. */
     public function updatingFiltroTipoDestino(): void
     {
         $this->filtro_destino_id = '';
+        $this->filtro_destino_legajos = [];
         $this->filtro_destino_busqueda = '';
         $this->filtro_area = '';
     }
@@ -100,6 +106,7 @@ class Estadisticas extends Component
     public function limpiarDestino(): void
     {
         $this->filtro_destino_id = '';
+        $this->filtro_destino_legajos = [];
         $this->filtro_destino_busqueda = '';
         $this->filtro_area = '';
         $this->resetPaginasWidgets();
@@ -120,17 +127,47 @@ class Estadisticas extends Component
         }
     }
 
+    /**
+     * Limpia un filtro de multi-selección: devuelve sus valores sin vacíos ni
+     * repetidos. Array vacío = sin filtro (todos).
+     */
+    private function seleccion(array $valores, bool $enteros = true): array
+    {
+        $limpios = array_filter($valores, fn($v) => $v !== null && $v !== '');
+        if ($enteros) {
+            $limpios = array_map('intval', $limpios);
+        }
+        return array_values(array_unique($limpios));
+    }
+
     /** IDs (int) de tipos de movimiento seleccionados; array vacío = sin filtro. */
     private function tiposMovimientoSeleccionados(): array
     {
-        return array_values(array_filter(array_map('intval', $this->filtro_tipo_movimiento)));
+        return $this->seleccion($this->filtro_tipo_movimiento);
     }
 
-    /** Deselecciona todos los tipos de movimiento. */
-    public function limpiarTiposMovimiento(): void
+    /** IDs (int) de depósitos elegidos en el filtro; array vacío = sin filtro. */
+    private function depositosSeleccionados(): array
     {
-        $this->filtro_tipo_movimiento = [];
-        $this->resetPaginasWidgets();
+        return $this->seleccion($this->filtro_deposito);
+    }
+
+    /** IDs (int) de categorías de insumo elegidas; array vacío = sin filtro. */
+    private function categoriasInsumoSeleccionadas(): array
+    {
+        return $this->seleccion($this->filtro_categoria_insumo);
+    }
+
+    /** IDs (int) de categorías de maquinaria elegidas; array vacío = sin filtro. */
+    private function categoriasMaquinariaSeleccionadas(): array
+    {
+        return $this->seleccion($this->filtro_categoria_maquinaria);
+    }
+
+    /** Legajos elegidos cuando el destino es Empleado; array vacío = todos. */
+    private function legajosSeleccionados(): array
+    {
+        return $this->seleccion($this->filtro_destino_legajos);
     }
 
     /** Navegación del widget paginado "Insumos por stock". */
@@ -148,14 +185,15 @@ class Estadisticas extends Component
     public function limpiarFiltros(): void
     {
         $this->filtro_corralon = '';
-        $this->filtro_deposito = '';
+        $this->filtro_deposito = [];
         $this->fecha_desde = '';
         $this->fecha_hasta = '';
-        $this->filtro_categoria_insumo = '';
-        $this->filtro_categoria_maquinaria = '';
+        $this->filtro_categoria_insumo = [];
+        $this->filtro_categoria_maquinaria = [];
         $this->filtro_tipo_movimiento = [];
         $this->filtro_tipo_destino = '';
         $this->filtro_destino_id = '';
+        $this->filtro_destino_legajos = [];
         $this->filtro_destino_busqueda = '';
         $this->filtro_area = '';
         $this->resetPaginasWidgets();
@@ -199,10 +237,8 @@ class Estadisticas extends Component
         $user = Auth::user();
         $permitidos = $user->getDepositosPermitidosParaModulo($modulo); // admin => todos
 
-        if ($this->filtro_deposito) {
-            return in_array((int) $this->filtro_deposito, $permitidos)
-                ? [(int) $this->filtro_deposito]
-                : [];
+        if ($elegidos = $this->depositosSeleccionados()) {
+            return array_values(array_intersect($permitidos, $elegidos));
         }
 
         if ($this->filtro_corralon) {
@@ -217,14 +253,14 @@ class Estadisticas extends Component
     private function insumosQuery()
     {
         return Insumo::whereIn('id_deposito', $this->depositosConstraint('insumos'))
-            ->when($this->filtro_categoria_insumo, fn($q) => $q->where('id_categoria', $this->filtro_categoria_insumo));
+            ->when($this->categoriasInsumoSeleccionadas(), fn($q, $cats) => $q->whereIn('id_categoria', $cats));
     }
 
     /** Query base de maquinarias: permisos + corralón/depósito + categoría. */
     private function maquinariasQuery()
     {
         return Maquinaria::whereIn('id_deposito', $this->depositosConstraint('maquinarias'))
-            ->when($this->filtro_categoria_maquinaria, fn($q) => $q->where('id_categoria_maquinaria', $this->filtro_categoria_maquinaria));
+            ->when($this->categoriasMaquinariaSeleccionadas(), fn($q, $cats) => $q->whereIn('id_categoria_maquinaria', $cats));
     }
 
     private function rangoFechas(): array
@@ -547,7 +583,7 @@ class Estadisticas extends Component
         $user = Auth::user();
         $query = Vehiculo::query();
 
-        if (!$user->tieneAccesoGlobalAModulo('vehiculos') || $this->filtro_corralon || $this->filtro_deposito) {
+        if (!$user->tieneAccesoGlobalAModulo('vehiculos') || $this->filtro_corralon || $this->depositosSeleccionados()) {
             $query->enDepositos($this->depositosConstraint('vehiculos'));
         }
 
@@ -563,7 +599,7 @@ class Estadisticas extends Component
         if ($cache !== null) return $cache;
 
         $insumoIds = Insumo::whereIn('id_deposito', $this->depositosConstraint('movimientos_insumos'))
-            ->when($this->filtro_categoria_insumo, fn($q) => $q->where('id_categoria', $this->filtro_categoria_insumo))
+            ->when($this->categoriasInsumoSeleccionadas(), fn($q, $cats) => $q->whereIn('id_categoria', $cats))
             ->pluck('id');
         [$desde, $hasta] = $this->rangoFechas();
 
@@ -571,7 +607,10 @@ class Estadisticas extends Component
             ->whereIn('id_insumo', $insumoIds)
             ->when($this->tiposMovimientoSeleccionados(), fn($q, $tipos) => $q->whereIn('id_tipo_movimiento', $tipos))
             ->when($this->filtro_tipo_destino, fn($q) => $q->where('tipo_referencia', $this->filtro_tipo_destino))
-            ->when($this->filtro_tipo_destino && $this->filtro_destino_id !== '', function ($q) {
+            // Empleado admite varios legajos (multi-selección); el resto, uno solo.
+            ->when($this->filtro_tipo_destino === 'empleado' ? $this->legajosSeleccionados() : [],
+                fn($q, $legajos) => $q->whereIn('id_referencia', $legajos))
+            ->when($this->filtro_tipo_destino && $this->filtro_tipo_destino !== 'empleado' && $this->filtro_destino_id !== '', function ($q) {
                 // En secretaría el dato canónico es id_secretaria; en el resto, id_referencia.
                 $this->filtro_tipo_destino === 'secretaria'
                     ? $q->where('id_secretaria', $this->filtro_destino_id)
@@ -638,6 +677,21 @@ class Estadisticas extends Component
         return collect();
     }
 
+    /**
+     * Legajo => nombre de los empleados elegidos. El desplegable de empleados
+     * muestra hasta 50 resultados de la búsqueda: los elegidos que quedaron
+     * afuera igual tienen que verse en el resumen y en los chips.
+     */
+    private function empleadosElegidos(): array
+    {
+        $legajos = $this->legajosSeleccionados();
+        if (! $legajos) return [];
+
+        return EmpleadoMunicipal::whereIn('LEGAJO', $legajos)->orderBy('NOMBRE')->get()
+            ->mapWithKeys(fn($e) => [(string) $e->LEGAJO => $e->nombre_formateado])
+            ->all();
+    }
+
     /** Nombre legible del destino elegido (para mostrar en el botón del desplegable). */
     private function destinoLabel(): string
     {
@@ -668,8 +722,9 @@ class Estadisticas extends Component
         if ($this->filtro_corralon) {
             $partes[] = 'Corralón: ' . (optional(Corralon::find($this->filtro_corralon))->descripcion ?? $this->filtro_corralon);
         }
-        if ($this->filtro_deposito) {
-            $partes[] = 'Depósito: ' . (optional(Deposito::find($this->filtro_deposito))->deposito ?? $this->filtro_deposito);
+        if ($depositos = $this->depositosSeleccionados()) {
+            $nombres = Deposito::whereIn('id', $depositos)->orderBy('deposito')->pluck('deposito')->all();
+            $partes[] = (count($nombres) > 1 ? 'Depósitos: ' : 'Depósito: ') . implode(', ', $nombres);
         }
         if ($this->fecha_desde) {
             $partes[] = 'Desde: ' . Carbon::parse($this->fecha_desde)->format('d/m/Y');
@@ -677,11 +732,13 @@ class Estadisticas extends Component
         if ($this->fecha_hasta) {
             $partes[] = 'Hasta: ' . Carbon::parse($this->fecha_hasta)->format('d/m/Y');
         }
-        if ($this->filtro_categoria_insumo) {
-            $partes[] = 'Cat. insumo: ' . (optional(CategoriaInsumo::find($this->filtro_categoria_insumo))->nombre ?? $this->filtro_categoria_insumo);
+        if ($cats = $this->categoriasInsumoSeleccionadas()) {
+            $nombres = CategoriaInsumo::whereIn('id', $cats)->orderBy('nombre')->pluck('nombre')->all();
+            $partes[] = 'Cat. insumo: ' . implode(', ', $nombres);
         }
-        if ($this->filtro_categoria_maquinaria) {
-            $partes[] = 'Cat. maquinaria: ' . (optional(CategoriaMaquinaria::find($this->filtro_categoria_maquinaria))->nombre ?? $this->filtro_categoria_maquinaria);
+        if ($cats = $this->categoriasMaquinariaSeleccionadas()) {
+            $nombres = CategoriaMaquinaria::whereIn('id', $cats)->orderBy('nombre')->pluck('nombre')->all();
+            $partes[] = 'Cat. maquinaria: ' . implode(', ', $nombres);
         }
         if ($tipos = $this->tiposMovimientoSeleccionados()) {
             $nombres = TipoMovimiento::whereIn('id', $tipos)->pluck('tipo_movimiento')->all();
@@ -689,7 +746,9 @@ class Estadisticas extends Component
         }
         if ($this->filtro_tipo_destino) {
             $destino = self::TIPOS_DESTINO[$this->filtro_tipo_destino] ?? $this->filtro_tipo_destino;
-            $etiqueta = $this->destinoLabel();
+            $etiqueta = $this->filtro_tipo_destino === 'empleado'
+                ? implode(', ', $this->empleadosElegidos())
+                : $this->destinoLabel();
             $partes[] = 'Destino: ' . $destino . ($etiqueta ? ' — ' . $etiqueta : '');
         }
         if ($this->filtro_area) {
@@ -795,6 +854,8 @@ class Estadisticas extends Component
         // Destino: opciones del tipo elegido + áreas (solo cuando el destino es una secretaría)
         $opcionesDestino = $this->opcionesDestino();
         $destinoLabel    = $this->destinoLabel();
+        // Empleado es multi-selección: los elegidos se nombran aparte de los resultados
+        $empleadosElegidos = $this->filtro_tipo_destino === 'empleado' ? $this->empleadosElegidos() : [];
         $areas = ($this->filtro_tipo_destino === 'secretaria' && $this->filtro_destino_id !== '')
             ? Area::where('id_secretaria', $this->filtro_destino_id)->orderBy('area')->get()
             : collect();
@@ -812,6 +873,7 @@ class Estadisticas extends Component
             'tiposDestino'          => self::TIPOS_DESTINO,
             'opcionesDestino'       => $opcionesDestino,
             'destinoLabel'          => $destinoLabel,
+            'empleadosElegidos'     => $empleadosElegidos,
             'areas'                 => $areas,
             'hayWidgets'       => count($widgets) > 0,
             // Hay gráficos elegidos pero todos quedaron vacíos por los filtros
