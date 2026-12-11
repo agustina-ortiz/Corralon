@@ -274,7 +274,7 @@
                                 Usuarios
                             </a>
                             @endif
-                            @if($u->esAdministrador())
+                            @if($u->puedeVerPanel('actividad'))
                             <a href="{{ route('actividad') }}"
                                 wire:navigate
                                 @click="sidebarOpen = false"

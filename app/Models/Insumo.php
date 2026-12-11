@@ -6,10 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Traits\FiltraPorPermisos;
+use App\Support\RegistraActividad;
 
 class Insumo extends Model
 {
-    use FiltraPorPermisos;
+    use FiltraPorPermisos, RegistraActividad;
+
+    /** `stock_actual` se recalcula desde los movimientos: no es una edición de nadie. */
+    protected $actividadSinRegistrar = ['stock_actual'];
 
     const MODULO_PERMISO = 'insumos';
 

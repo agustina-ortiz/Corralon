@@ -5,9 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use App\Support\RegistraActividad;
 
 class Chofer extends Model
 {
+    use RegistraActividad;
+
     protected $table = 'choferes';
 
     protected $fillable = [

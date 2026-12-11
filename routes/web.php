@@ -90,9 +90,9 @@ Route::get('/sso/ingresar', \App\Http\Controllers\Intranet\IngresoSso::class)
     ->middleware('throttle:30,1')
     ->name('sso.ingresar');
 
-// Actividad (auditoría de usuarios y permisos): solo administradores, lo revisa el componente.
+// Actividad (auditoría): fuera de la matriz de permisos, solo los ids de ACTIVIDAD_USUARIOS.
 Route::get('/actividad', \App\Livewire\Actividad::class)
-    ->middleware(['auth'])
+    ->middleware(['auth', 'panel:actividad'])
     ->name('actividad');
 
 Route::get('/comprobantes/{comprobante}/ver', function (App\Models\ComprobanteMovimiento $comprobante) {

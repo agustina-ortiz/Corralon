@@ -3,9 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Support\RegistraActividad;
 
 class Evento extends Model
 {
+    use RegistraActividad;
+
     protected $table = 'eventos';
     
     protected $fillable = [

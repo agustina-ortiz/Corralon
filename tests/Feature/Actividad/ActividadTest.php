@@ -31,7 +31,10 @@ class ActividadTest extends TestCase
         parent::setUp();
 
         $this->admin = SinActividad::correr(fn () => User::factory()->create(['id_rol' => 1, 'name' => 'Admin General']));
-        $this->corralon = Corralon::create(['descripcion' => 'Corralón Centro']);
+        $this->corralon = SinActividad::correr(fn () => Corralon::create(['descripcion' => 'Corralón Centro']));
+
+        // La pantalla va por el .env (config/panel.php), no por el rol.
+        config(['panel.actividad' => [(string) $this->admin->id]]);
     }
 
     private function crearDesdePantalla(array $extra = [])
@@ -175,7 +178,7 @@ class ActividadTest extends TestCase
 
     // ---------------------------------------------------------------- pantalla
 
-    public function test_la_pantalla_la_ven_solo_los_administradores(): void
+    public function test_la_pantalla_la_ven_solo_los_ids_de_actividad_usuarios(): void
     {
         $this->get(route('actividad'))->assertRedirect(route('login'));
 
@@ -184,6 +187,14 @@ class ActividadTest extends TestCase
         $this->actingAs($comun)->get(route('actividad'))->assertForbidden();
 
         $this->actingAs($this->admin)->get(route('actividad'))->assertOk()->assertSee('Actividad');
+
+        // Ni siquiera un Administrador la ve si no está en la lista...
+        config(['panel.actividad' => []]);
+        $this->actingAs($this->admin)->get(route('actividad'))->assertForbidden();
+
+        // ...y alguien que no es Administrador la ve si está.
+        config(['panel.actividad' => [(string) $comun->id]]);
+        $this->actingAs($comun)->get(route('actividad'))->assertOk();
     }
 
     public function test_la_pantalla_muestra_quien_hizo_cada_cosa_y_filtra(): void
@@ -211,5 +222,137 @@ class ActividadTest extends TestCase
             ->set('buscar', '')
             ->set('filtroEvento', 'deleted')
             ->assertSee('No hay actividad que coincida con los filtros.');
+    }
+    // ---------------------------------------------------------------- lo que se audita
+
+    /** Un insumo con su categoría y su depósito, sin dejar actividad. */
+    private function insumo(): \App\Models\Insumo
+    {
+        return SinActividad::correr(function () {
+            $categoria = \App\Models\CategoriaInsumo::create(['nombre' => 'Áridos']);
+            $deposito = \App\Models\Deposito::create(['deposito' => 'Galpón 1', 'id_corralon' => $this->corralon->id]);
+
+            return \App\Models\Insumo::create([
+                'insumo' => 'Cemento', 'id_categoria' => $categoria->id, 'unidad' => 'BOLSA',
+                'stock_actual' => 10, 'stock_minimo' => 2,
+                'id_deposito' => $deposito->id,
+            ]);
+        });
+    }
+
+    public function test_un_insumo_editado_queda_registrado_con_su_nombre_y_su_contexto(): void
+    {
+        $insumo = $this->insumo();
+
+        $this->actingAs($this->admin);
+        $insumo->update(['insumo' => 'Cemento Loma Negra', 'stock_minimo' => 5]);
+
+        $a = Activity::latest('id')->first();
+        $this->assertSame(\App\Models\Insumo::class, $a->subject_type);
+        $this->assertSame('Cemento Loma Negra', $a->description);
+        $this->assertSame('Galpón 1 · Corralón Centro', $a->contexto);
+        $this->assertSame($this->admin->id, $a->causer_id);
+        $this->assertSame(['insumo' => 'Cemento Loma Negra', 'stock_minimo' => 5], $a->properties['attributes']);
+    }
+
+    public function test_el_stock_que_se_recalcula_no_deja_actividad(): void
+    {
+        $insumo = $this->insumo();
+
+        $insumo->update(['stock_actual' => 99]);
+
+        $this->assertSame(0, Activity::count());
+    }
+
+    public function test_de_los_movimientos_solo_se_registra_la_edicion(): void
+    {
+        $insumo = $this->insumo();
+        $tipo = \App\Models\TipoMovimiento::where('tipo_movimiento', 'Carga de Stock')->first();
+
+        $movimiento = \App\Models\MovimientoInsumo::create([
+            'id_insumo' => $insumo->id, 'id_tipo_movimiento' => $tipo->id, 'cantidad' => 5,
+            'fecha' => now(), 'id_usuario' => $this->admin->id, 'id_deposito_entrada' => $insumo->id_deposito,
+            'id_referencia' => 0, 'tipo_referencia' => 'inventario',
+        ]);
+
+        $this->assertSame(0, Activity::count(), 'el alta de un movimiento no deja actividad');
+
+        $this->actingAs($this->admin);
+        $movimiento->update(['nro_orden_compra' => 'OC-123', 'observaciones' => 'Llegó incompleta']);
+
+        $a = Activity::latest('id')->first();
+        $this->assertSame(1, Activity::count());
+        $this->assertSame('updated', $a->event);
+        $this->assertSame('Carga de Stock de Cemento', $a->description);
+        $this->assertSame('Galpón 1 · Corralón Centro', $a->contexto);
+    }
+
+    public function test_el_enlace_al_registro_respeta_los_permisos_del_modulo(): void
+    {
+        $insumo = $this->insumo();
+        $insumo->update(['stock_minimo' => 7]);
+        $actividad = Activity::latest('id')->first();
+
+        $sinAcceso = SinActividad::correr(fn () => User::factory()->create(['id_rol' => 2]));
+        $this->actingAs($sinAcceso);
+        $this->assertNull(\App\Support\ActividadLegible::urlPanel($actividad));
+
+        $this->actingAs($this->admin);
+        $this->assertSame(route('insumos'), \App\Support\ActividadLegible::urlPanel($actividad));
+    }
+
+    public function test_de_un_registro_eliminado_no_hay_enlace(): void
+    {
+        $insumo = $this->insumo();
+        $this->actingAs($this->admin);
+        $insumo->delete();
+
+        $this->assertNull(\App\Support\ActividadLegible::urlPanel(Activity::latest('id')->first()));
+    }
+
+    // ---------------------------------------------------------------- período y exportación
+
+    public function test_la_pantalla_abre_en_los_ultimos_30_dias(): void
+    {
+        $this->crearDesdePantalla();
+        Activity::query()->update(['created_at' => now()->subDays(40)]);
+        $this->crearDesdePantalla(['name' => 'Reciente', 'email' => 'reciente@x.com']);
+
+        Livewire::actingAs($this->admin)->test(Actividad::class)
+            ->assertSee('reciente@x.com')
+            ->assertDontSee('juan@x.com')
+            ->call('elegirPeriodo', 'todo')
+            ->assertSee('juan@x.com')
+            ->call('elegirPeriodo', 'hoy')
+            ->assertSee('reciente@x.com')
+            ->assertDontSee('juan@x.com');
+    }
+
+    public function test_elegir_fechas_abre_el_panel_de_filtros(): void
+    {
+        Livewire::actingAs($this->admin)->test(Actividad::class)
+            ->assertSet('mostrarFiltros', false)
+            ->call('elegirPeriodo', 'fechas')
+            ->assertSet('mostrarFiltros', true);
+    }
+
+    public function test_la_exportacion_a_excel_lleva_lo_que_se_ve(): void
+    {
+        $this->crearDesdePantalla();
+
+        $export = new \App\Exports\ActividadExport(Activity::query()->with('causer')->latest('id'));
+        $filas = $export->query()->get()->map(fn ($a) => $export->map($a))->all();
+
+        $this->assertSame(['Fecha y hora', 'Acción', 'Tipo de registro', 'Registro', 'Dónde', 'Quién lo hizo', 'Qué cambió', 'Detalle'], $export->headings());
+        $this->assertNotEmpty($filas);
+
+        $usuario = collect($filas)->firstWhere(3, 'Juan Pérez');
+        $this->assertNotNull($usuario, 'el alta del usuario tiene que estar en la exportación');
+        $this->assertSame('Creó', $usuario[1]);
+        $this->assertSame('Usuario', $usuario[2]);
+        $this->assertSame('juan@x.com', $usuario[4]);
+        $this->assertSame('Admin General', $usuario[5]);
+        $this->assertStringContainsString('Nombre: Juan Pérez', $usuario[7]);
+        $this->assertStringNotContainsString('clave-segura', $usuario[7]);
     }
 }

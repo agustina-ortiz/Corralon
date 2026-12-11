@@ -2,6 +2,7 @@
 
 namespace App\Livewire;
 
+use App\Exports\ActividadExport;
 use App\Models\User;
 use App\Support\ActividadLegible;
 use Illuminate\Database\Eloquent\Builder;
@@ -10,6 +11,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Maatwebsite\Excel\Facades\Excel;
 use Spatie\Activitylog\Models\Activity;
 
 /**
@@ -26,6 +28,13 @@ class Actividad extends Component
     use WithPagination;
 
     public const ACCIONES = ['created', 'updated', 'deleted'];
+
+    /** Períodos del encabezado; 'fechas' es el de desde / hasta. */
+    public const PERIODOS = ['todo', 'hoy', '7', '30', 'fechas'];
+
+    /** Abre en los últimos 30 días: con volumen, "todo" es incómodo. */
+    #[Url(as: 'periodo', except: '30')]
+    public string $periodo = '30';
 
     #[Url(as: 'q', except: '')]
     public string $buscar = '';
@@ -50,12 +59,16 @@ class Actividad extends Component
 
     public function mount(): void
     {
-        abort_unless(auth()->user()?->esAdministrador(), 403);
+        abort_unless(auth()->user()?->puedeVerPanel('actividad'), 403);
     }
 
     /** Cualquier filtro vuelve a la primera página. */
     public function updated(string $propiedad): void
     {
+        if (in_array($propiedad, ['desde', 'hasta'], true)) {
+            $this->periodo = 'fechas';
+        }
+
         if (in_array($propiedad, ['buscar', 'filtroEvento', 'filtroUsuario', 'filtroTipo', 'desde', 'hasta'], true)) {
             $this->resetPage();
         }
@@ -63,8 +76,42 @@ class Actividad extends Component
 
     public function limpiarFiltros(): void
     {
-        $this->reset(['buscar', 'filtroEvento', 'filtroUsuario', 'filtroTipo', 'desde', 'hasta']);
+        $this->reset(['buscar', 'filtroEvento', 'filtroUsuario', 'filtroTipo', 'desde', 'hasta', 'periodo']);
         $this->resetPage();
+    }
+
+    /** Botones Todo / Hoy / 7 días / 30 días del encabezado. */
+    public function elegirPeriodo(string $periodo): void
+    {
+        if (! in_array($periodo, self::PERIODOS, true)) {
+            return;
+        }
+
+        $this->periodo = $periodo;
+
+        if ($periodo === 'fechas') {
+            $this->mostrarFiltros = true;  // desde / hasta viven en el panel de filtros
+        } else {
+            $this->desde = '';
+            $this->hasta = '';
+        }
+
+        $this->resetPage();
+    }
+
+    /** [desde, hasta] del período elegido; con 'fechas', lo que se escribió. */
+    private function rango(): array
+    {
+        if ($this->periodo === 'fechas') {
+            return [$this->fecha($this->desde)?->startOfDay(), $this->fecha($this->hasta)?->endOfDay()];
+        }
+
+        return match ($this->periodo) {
+            'hoy' => [Carbon::today(), Carbon::today()->endOfDay()],
+            '7' => [Carbon::today()->subDays(6), null],
+            '30' => [Carbon::today()->subDays(29), null],
+            default => [null, null],
+        };
     }
 
     private function fecha(string $valor): ?Carbon
@@ -100,8 +147,7 @@ class Actividad extends Component
 
     private function consulta(): Builder
     {
-        $desde = $this->fecha($this->desde)?->startOfDay();
-        $hasta = $this->fecha($this->hasta)?->endOfDay();
+        [$desde, $hasta] = $this->rango();
 
         return Activity::query()
             ->with('causer')
@@ -122,6 +168,12 @@ class Actividad extends Component
             ->orderByDesc('id');
     }
 
+    /** Exporta a Excel lo que se está viendo, con los mismos filtros. */
+    public function exportarExcel()
+    {
+        return Excel::download(new ActividadExport($this->consulta()), 'actividad_'.now()->format('Ymd_His').'.xlsx');
+    }
+
     /** Todo lo que la vista muestra de una actividad. */
     private function fila(Activity $a): array
     {
@@ -137,6 +189,7 @@ class Actividad extends Component
             'cambios' => ActividadLegible::cambios($a),
             'usuario' => $a->causer?->name ?? ActividadLegible::autorExterno($a),
             'fecha' => $a->created_at,
+            'url' => $existe ? ActividadLegible::urlPanel($a) : null,
             'borrado' => ! $existe && $a->event !== 'deleted' && $a->subject_type !== null,
         ];
     }
@@ -149,7 +202,8 @@ class Actividad extends Component
             ->mapWithKeys(fn ($nombre, $id) => [(string) $id => $nombre])->all();
 
         $filtrosActivos = collect([$this->filtroEvento, $this->filtroUsuario, $this->filtroTipo, $this->desde, $this->hasta])
-            ->filter(fn ($v) => $v !== '')->count();
+            ->filter(fn ($v) => $v !== '')->count()
+            + ($this->periodo === '30' ? 0 : 1);  // 30 días es lo de siempre, no cuenta
 
         return view('livewire.actividad', [
             'actividades' => $actividades,
@@ -158,7 +212,8 @@ class Actividad extends Component
             'grupos' => array_combine(ActividadLegible::GRUPOS, array_map(fn ($g) => __("actividad.grupos.{$g}"), ActividadLegible::GRUPOS)),
             'quienes' => ['intranet' => __('actividad.filtros.usuario.intranet'), 'sistema' => __('actividad.filtros.usuario.sistema')] + $usuarios,
             'filtrosActivos' => $filtrosActivos,
-            'hayFiltros' => $filtrosActivos > 0 || trim($this->buscar) !== '',
+            'periodos' => array_combine(self::PERIODOS, array_map(fn ($p) => __("actividad.periodos.{$p}"), self::PERIODOS)),
+            'hayFiltros' => $filtrosActivos > 0 || trim($this->buscar) !== '' || $this->periodo !== 'todo',
         ])->layout('layouts.app', [
             'header' => __('actividad.titulo'),
         ]);

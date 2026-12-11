@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use App\Traits\FiltraPorPermisos;
+use App\Support\RegistraActividad;
 
 class Vehiculo extends Model
 {
-    use FiltraPorPermisos;
+    use FiltraPorPermisos, RegistraActividad;
 
     const MODULO_PERMISO = 'vehiculos';
 

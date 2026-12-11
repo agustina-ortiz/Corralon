@@ -151,6 +151,16 @@ class User extends Authenticatable
     }
 
     /**
+     * ¿Puede ver una pantalla que va por el `.env` y no por la matriz de permisos
+     * (config/panel.php)? Hoy, Actividad. Vale también para un Administrador: si no
+     * está en la lista, no la ve.
+     */
+    public function puedeVerPanel(string $pantalla): bool
+    {
+        return in_array((string) $this->id, config("panel.{$pantalla}", []), true);
+    }
+
+    /**
      * Carga y cachea los permisos del usuario para el request actual
      */
     protected function getPermisosCache()

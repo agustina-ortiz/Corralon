@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Spatie\Activitylog\Models\Activity;
 
@@ -23,13 +24,56 @@ use Spatie\Activitylog\Models\Activity;
  */
 class ActividadLegible
 {
-    /** Grupos del filtro "Tipo de registro", en orden. */
-    public const GRUPOS = ['usuarios'];
+    /** Grupos del filtro "Tipo de registro", en el orden del sidebar. */
+    public const GRUPOS = ['usuarios', 'inventario', 'catalogos', 'vehiculos', 'ubicaciones', 'organizacion', 'movimientos'];
 
-    /** Clase del modelo => grupo. */
+    /** Clase del modelo => grupo. Es la lista de lo que se audita. */
     public const TIPOS = [
         Models\User::class => 'usuarios',
         Models\UsuarioPermiso::class => 'usuarios',
+        Models\Insumo::class => 'inventario',
+        Models\Maquinaria::class => 'inventario',
+        Models\CategoriaInsumo::class => 'catalogos',
+        Models\CategoriaMaquinaria::class => 'catalogos',
+        Models\Vehiculo::class => 'vehiculos',
+        Models\Chofer::class => 'vehiculos',
+        Models\DocumentoVehiculo::class => 'vehiculos',
+        Models\Corralon::class => 'ubicaciones',
+        Models\Deposito::class => 'ubicaciones',
+        Models\Cuadrilla::class => 'ubicaciones',
+        Models\Secretaria::class => 'organizacion',
+        Models\Area::class => 'organizacion',
+        Models\Evento::class => 'organizacion',
+        Models\MovimientoInsumo::class => 'movimientos',
+        Models\MovimientoMaquinaria::class => 'movimientos',
+        Models\ComprobanteMovimiento::class => 'movimientos',
+        Models\ComprobanteMovimientoMaquinaria::class => 'movimientos',
+    ];
+
+    /**
+     * Clase => [ruta de la pantalla donde vive el registro, módulo de permiso]. El
+     * enlace "Ver" aparece solo si quien mira tiene acceso a ese módulo. Lo que cuelga
+     * de otro registro abre la pantalla del padre (un documento abre Vehículos).
+     * Corralón y Cuadrilla no tienen pantalla propia: van sin enlace.
+     */
+    private const PANTALLAS = [
+        Models\User::class => ['usuarios', 'usuarios'],
+        Models\UsuarioPermiso::class => ['usuarios', 'usuarios'],
+        Models\Insumo::class => ['insumos', 'insumos'],
+        Models\Maquinaria::class => ['maquinarias', 'maquinarias'],
+        Models\CategoriaInsumo::class => ['categorias-insumos', 'categorias_insumos'],
+        Models\CategoriaMaquinaria::class => ['categorias-maquinarias', 'categorias_maquinarias'],
+        Models\Vehiculo::class => ['vehiculos', 'vehiculos'],
+        Models\DocumentoVehiculo::class => ['vehiculos', 'vehiculos'],
+        Models\Chofer::class => ['choferes', 'choferes'],
+        Models\Deposito::class => ['depositos', 'depositos'],
+        Models\Secretaria::class => ['secretarias', 'secretarias'],
+        Models\Area::class => ['secretarias', 'secretarias'],
+        Models\Evento::class => ['eventos', 'eventos'],
+        Models\MovimientoInsumo::class => ['transferencias-insumos', 'movimientos_insumos'],
+        Models\ComprobanteMovimiento::class => ['transferencias-insumos', 'movimientos_insumos'],
+        Models\MovimientoMaquinaria::class => ['transferencias-maquinarias', 'movimientos_maquinarias'],
+        Models\ComprobanteMovimientoMaquinaria::class => ['transferencias-maquinarias', 'movimientos_maquinarias'],
     ];
 
     /** Clave foránea => modelo al que apunta (para nombrar el registro, no el id). */
@@ -37,7 +81,17 @@ class ActividadLegible
         'id_rol' => Models\Rol::class,
         'id_corralon' => Models\Corralon::class,
         'id_deposito' => Models\Deposito::class,
+        'id_deposito_entrada' => Models\Deposito::class,
         'id_usuario' => Models\User::class,
+        'id_categoria' => Models\CategoriaInsumo::class,
+        'id_categoria_maquinaria' => Models\CategoriaMaquinaria::class,
+        'id_secretaria' => Models\Secretaria::class,
+        'secretaria_id' => Models\Secretaria::class,
+        'id_tipo_vehiculo' => Models\TipoVehiculo::class,
+        'id_tipo_movimiento' => Models\TipoMovimiento::class,
+        'id_vehiculo' => Models\Vehiculo::class,
+        'id_insumo' => Models\Insumo::class,
+        'id_maquinaria' => Models\Maquinaria::class,
     ];
 
     // ── Nombre, contexto y tipo ─────────────────────────────────────
@@ -65,17 +119,30 @@ class ActividadLegible
             $m instanceof Models\UsuarioPermiso => __('actividad.nombres.permiso', [
                 'modulo' => Models\UsuarioPermiso::MODULOS[$m->modulo] ?? (string) $m->modulo,
             ]),
+            $m instanceof Models\Vehiculo => self::nombreVehiculo($m),
+            // El accesor `nombre` de Deposito arma "sector - deposito" y la columna
+            // `sector` ya no existe: quedaría " - Galpón 1".
+            $m instanceof Models\Deposito => $m->deposito,
+            $m instanceof Models\DocumentoVehiculo => __('actividad.nombres.documento', [
+                'descripcion' => (string) $m->descripcion,
+            ]),
+            $m instanceof Models\ComprobanteMovimiento,
+            $m instanceof Models\ComprobanteMovimientoMaquinaria => __('actividad.nombres.comprobante', [
+                'archivo' => (string) ($m->nombre_original ?: basename((string) $m->archivo)),
+            ]),
+            $m instanceof Models\MovimientoInsumo => self::nombreMovimiento($m, Models\Insumo::class, $m->id_insumo),
+            $m instanceof Models\MovimientoMaquinaria => self::nombreMovimiento($m, Models\Maquinaria::class, $m->id_maquinaria),
             default => null,
         };
 
         if (filled($nombre)) {
-            return Str::limit($nombre, 150);
+            return self::enUnaLinea($nombre);
         }
 
-        foreach (['name', 'nombre', 'descripcion'] as $campo) {
+        foreach (['name', 'nombre', 'descripcion', 'insumo', 'maquinaria', 'vehiculo', 'secretaria', 'area', 'evento', 'deposito', 'tipo_movimiento'] as $campo) {
             $valor = $m->getAttribute($campo);
             if (is_scalar($valor) && filled($valor)) {
-                return Str::limit((string) $valor, 150);
+                return self::enUnaLinea((string) $valor);
             }
         }
 
@@ -92,10 +159,24 @@ class ActividadLegible
                 $m->id_deposito ? self::nombreDe(Models\Deposito::class, $m->id_deposito) : null,
             ])),
             $m instanceof Models\User => $m->email,
+            $m instanceof Models\Insumo,
+            $m instanceof Models\Maquinaria => self::depositoYCorralon($m->id_deposito),
+            $m instanceof Models\Vehiculo => self::nombreDe(Models\Secretaria::class, $m->id_secretaria),
+            $m instanceof Models\Chofer => self::nombreDe(Models\Secretaria::class, $m->secretaria_id),
+            $m instanceof Models\DocumentoVehiculo => self::nombreDe(Models\Vehiculo::class, $m->id_vehiculo),
+            $m instanceof Models\Deposito,
+            $m instanceof Models\Cuadrilla => self::nombreDe(Models\Corralon::class, $m->id_corralon),
+            $m instanceof Models\Corralon => $m->ubicacion,
+            $m instanceof Models\Area => self::nombreDe(Models\Secretaria::class, $m->id_secretaria),
+            $m instanceof Models\Evento => $m->ubicacion,
+            $m instanceof Models\MovimientoInsumo => self::depositoDe(Models\Insumo::class, $m->id_insumo),
+            $m instanceof Models\MovimientoMaquinaria => self::depositoDe(Models\Maquinaria::class, $m->id_maquinaria),
+            $m instanceof Models\ComprobanteMovimiento => self::nombreDe(Models\MovimientoInsumo::class, $m->id_movimiento_insumo),
+            $m instanceof Models\ComprobanteMovimientoMaquinaria => self::nombreDe(Models\MovimientoMaquinaria::class, $m->id_movimiento_maquinaria),
             default => null,
         };
 
-        return filled($contexto) ? Str::limit($contexto, 480) : null;
+        return filled($contexto) ? self::enUnaLinea($contexto, 480) : null;
     }
 
     /**
@@ -115,6 +196,75 @@ class ActividadLegible
             'nombre' => (string) $propiedades->get('actor_nombre'),
             'dni' => (string) $propiedades->get('actor_dni'),
         ]);
+    }
+
+    /** "Ford F100 (ABC 123)", o el patrimonio si no tiene patente. */
+    private static function nombreVehiculo(Models\Vehiculo $v): string
+    {
+        $nombre = trim((string) ($v->vehiculo ?: $v->marca_modelo));
+        $patente = trim((string) $v->patente);
+        $tienePatente = $patente !== '' && ! in_array(mb_strtolower($patente), Models\Vehiculo::PATENTES_NO_POSEE, true);
+
+        if ($nombre === '') {
+            $nombre = trim((string) $v->nro_patrimonio) !== ''
+                ? __('actividad.nombres.patrimonio', ['numero' => $v->nro_patrimonio])
+                : __('actividad.registro');
+        }
+
+        return $tienePatente ? $nombre.' ('.$patente.')' : $nombre;
+    }
+
+    /** "Carga de Stock de Cemento": el tipo del movimiento y qué movió. */
+    private static function nombreMovimiento(Model $m, string $clase, mixed $id): string
+    {
+        return __('actividad.nombres.movimiento', [
+            'tipo' => self::nombreDe(Models\TipoMovimiento::class, $m->id_tipo_movimiento) ?? __('actividad.movimiento'),
+            'registro' => self::nombreDe($clase, $id) ?? __('actividad.eliminado', ['id' => $id]),
+        ]);
+    }
+
+    /** "Galpón 1 · Corralón Centro": el corralón sale del depósito. */
+    private static function depositoYCorralon(mixed $idDeposito): ?string
+    {
+        $deposito = $idDeposito ? Models\Deposito::query()->find($idDeposito) : null;
+
+        if (! $deposito) {
+            return null;
+        }
+
+        return implode(' · ', array_filter([
+            self::nombre($deposito),
+            self::nombreDe(Models\Corralon::class, $deposito->id_corralon),
+        ]));
+    }
+
+    /** El depósito (con su corralón) del insumo o la maquinaria de un movimiento. */
+    private static function depositoDe(string $clase, mixed $id): ?string
+    {
+        $registro = $id ? $clase::query()->find($id) : null;
+
+        return $registro ? self::depositoYCorralon($registro->id_deposito) : null;
+    }
+
+    /**
+     * Enlace "Ver" a la pantalla donde vive el registro, o null: si ya se eliminó, si
+     * su tipo no tiene pantalla, o si quien mira no tiene acceso a ese módulo.
+     */
+    public static function urlPanel(Activity $a): ?string
+    {
+        $clase = self::clase($a);
+
+        if ($a->event === 'deleted' || ! $clase || ! isset(self::PANTALLAS[$clase])) {
+            return null;
+        }
+
+        [$ruta, $modulo] = self::PANTALLAS[$clase];
+
+        if (! auth()->user()?->tieneAccesoAModulo($modulo) || ! Route::has($ruta)) {
+            return null;
+        }
+
+        return route($ruta);
     }
 
     // ── Cambios ────────────────────────────────────────────────────
@@ -242,6 +392,12 @@ class ActividadLegible
         $registro = $clase::query()->find($id);
 
         return $registro ? self::nombre($registro) : null;
+    }
+
+    /** Hay nombres cargados con saltos de línea y espacios de más: se leen en una sola línea. */
+    private static function enUnaLinea(string $texto, int $tope = 150): string
+    {
+        return Str::limit(trim(preg_replace('/\s+/u', ' ', $texto) ?? $texto), $tope);
     }
 
     private static function tieneValor(mixed $v): bool

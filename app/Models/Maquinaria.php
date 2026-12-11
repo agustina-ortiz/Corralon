@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Traits\FiltraPorPermisos;
+use App\Support\RegistraActividad;
 
 class Maquinaria extends Model
 {
-    use FiltraPorPermisos;
+    use FiltraPorPermisos, RegistraActividad;
 
     const MODULO_PERMISO = 'maquinarias';
     protected $fillable = [

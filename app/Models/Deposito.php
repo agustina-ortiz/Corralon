@@ -7,10 +7,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Traits\FiltraPorPermisosCorralon;
+use App\Support\RegistraActividad;
 
 class Deposito extends Model
 {
-    use FiltraPorPermisosCorralon;
+    use FiltraPorPermisosCorralon, RegistraActividad;
 
     const MODULO_PERMISO = 'depositos';
 

@@ -5,9 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use App\Support\RegistraActividad;
 
 class DocumentoVehiculo extends Model
 {
+    use RegistraActividad;
+
     protected $table = 'documentos_vehiculos';
 
     /** Disco privado: los documentos solo se sirven por las rutas autenticadas documentos-vehiculo.* */

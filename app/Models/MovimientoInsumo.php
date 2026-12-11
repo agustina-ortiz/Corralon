@@ -5,9 +5,15 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Support\RegistraActividad;
 
 class MovimientoInsumo extends Model
 {
+    use RegistraActividad;
+
+    /** Solo la edición: el alta de un movimiento ya queda en su propio listado. */
+    protected static $recordEvents = ['updated'];
+
     protected $table = 'movimiento_insumos';
 
     protected $fillable = [

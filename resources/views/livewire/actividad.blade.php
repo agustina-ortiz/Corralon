@@ -17,6 +17,12 @@
 @endphp
 
 <x-ui.pagina :titulo="__('actividad.titulo')" icono="fa-clock-rotate-left">
+    <x-slot:acciones>
+        <x-ui.boton variante="secundario" icono="fa-file-excel" wire:click="exportarExcel">
+            {{ __('actividad.exportar') }}
+        </x-ui.boton>
+    </x-slot:acciones>
+
     {{-- Búsqueda y filtros --}}
     <div class="mb-6 flex flex-col sm:flex-row gap-4 sm:items-center sm:justify-between">
         <x-ui.buscador wire:model.live.debounce.400ms="buscar" :placeholder="__('actividad.buscar')" />
@@ -26,6 +32,19 @@
             </p>
             <x-ui.boton-filtros :activos="$filtrosActivos" wire:click="$toggle('mostrarFiltros')" />
         </div>
+    </div>
+
+    {{-- Período: lo de siempre son los últimos 30 días; "Elegir fechas" abre desde / hasta. --}}
+    <div class="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="{{ __('actividad.periodo') }}">
+        <span class="mr-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{{ __('actividad.periodo') }}</span>
+        @foreach($periodos as $clave => $texto)
+            @php $elegido = (string) $clave === $periodo; @endphp
+            <button type="button" wire:click="elegirPeriodo('{{ $clave }}')" aria-pressed="{{ $elegido ? 'true' : 'false' }}"
+                    class="rounded-full border px-3 py-1.5 text-sm font-medium transition
+                           {{ $elegido ? 'border-blue-600 bg-blue-600 text-white shadow-sm' : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:text-gray-900' }}">
+                {{ $texto }}
+            </button>
+        @endforeach
     </div>
 
     <x-ui.panel-filtros mostrar="mostrarFiltros" :activos="$filtrosActivos" limpiar="limpiarFiltros" columnas="5">
@@ -95,6 +114,14 @@
                             <p class="mt-1 text-xs text-gray-600">{{ $f['resumen'] }}</p>
                         @endif
 
+                        <div class="flex flex-wrap items-center gap-3">
+                        @if($f['url'])
+                            <a href="{{ $f['url'] }}" wire:navigate
+                               class="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-800">
+                                {{ __('actividad.ver') }}
+                                <i class="fa-solid fa-arrow-up-right-from-square text-[10px]" aria-hidden="true"></i>
+                            </a>
+                        @endif
                         @if($tieneDetalle)
                             <button type="button" x-on:click="abierto = ! abierto" x-bind:aria-expanded="abierto"
                                     aria-controls="act-detalle-{{ $f['id'] }}"
@@ -103,6 +130,7 @@
                                 <i class="fa-solid fa-chevron-down text-[10px] transition-transform" x-bind:class="{ 'rotate-180': abierto }" aria-hidden="true"></i>
                             </button>
                         @endif
+                        </div>
                     </div>
 
                     {{-- Quién --}}

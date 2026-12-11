@@ -4,9 +4,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use App\Support\RegistraActividad;
 
 class Secretaria extends Model
 {
+    use RegistraActividad;
+
+    /** `id` esta en $fillable por datos legados: no es un cambio que interese. */
+    protected $actividadSinRegistrar = ['id'];
+
     protected $table = 'secretarias';
 
     protected $fillable = [

@@ -54,7 +54,7 @@ routes/
 | Modelo | Tabla | Descripción |
 |--------|-------|-------------|
 | `User` | `users` | Usuarios con roles y acceso por corralon. `dni` (opcional, único: SSO de la intranet) y `activo` (un inactivo no entra; al desactivarlo se borran sus sesiones y su "Recordarme", y `CerrarSesionInactivos` lo saca). Audita con `RegistraActividad` (menos las preferencias de dashboard/estadísticas) |
-| `Actividad` | `activity_log` | Registro de spatie/laravel-activitylog (modelo propio: si no puede grabar, reporta y sigue). Hoy audita solo `User` y `UsuarioPermiso` |
+| `Actividad` | `activity_log` | Registro de spatie/laravel-activitylog (modelo propio: si no puede grabar, reporta y sigue). Audita 19 modelos (ver **Actividad (auditoría)**) |
 | `Rol` | `roles` | Roles del sistema (nombre + descripción) |
 | `Corralon` | `corralones` | Sedes/ubicaciones |
 | `Deposito` | `depositos` | Subdivisiones dentro de un corralon |
@@ -109,7 +109,7 @@ routes/
 | `/comprobantes-maquinaria/{id}/descargar` | Closure (ruta) | autenticado |
 | `/documentos-vehiculo/{id}/ver` | DocumentoVehiculoController@ver | autenticado + acceso al vehículo (`porCorralonesPermitidos`) |
 | `/documentos-vehiculo/{id}/descargar` | DocumentoVehiculoController@descargar | autenticado + acceso al vehículo |
-| `/actividad` | Actividad (solo lectura: quién creó/editó/eliminó usuarios y permisos) | solo Administrador (fuera de la matriz) |
+| `/actividad` | Actividad (solo lectura: quién creó/editó/eliminó qué) | `ACTIVIDAD_USUARIOS` del `.env` (fuera de la matriz) |
 | `/sso/ingresar?ticket=` | Intranet\IngresoSso (SSO por ticket, `throttle:30,1`) | público |
 | `/api/intranet/v1/*` | Api\Intranet\UsuarioController (`alta/opciones`, `usuarios/{dni}`, `POST usuarios`, `PATCH usuarios/{dni}/vinculo` y `/estado`) | clave de servicio + IPs (`ClaveServicioIntranet`), `throttle:60,1` |
 
@@ -569,6 +569,75 @@ php artisan users:rehash-passwords                 # Rehashea contraseñas a bcr
 # Tests (SQLite en memoria, phpunit.xml; nunca contra MySQL)
 php artisan test
 ```
+
+---
+
+## Actividad (auditoría)
+
+Pantalla `/actividad` (kit, spec 38): quién creó, editó o eliminó qué y cuándo, con el
+antes y el después de cada campo. Componente `App\Livewire\Actividad`, traducción en
+`App\Support\ActividadLegible`, rótulos en `lang/es/actividad.php`.
+
+### Qué se audita
+
+Un modelo deja actividad con `use RegistraActividad;`. Hoy lo hacen **19 modelos**,
+agrupados en `ActividadLegible::TIPOS` (el grupo es el filtro "Tipo de registro"):
+
+| Grupo | Modelos |
+|-------|---------|
+| `usuarios` | User, UsuarioPermiso |
+| `inventario` | Insumo, Maquinaria |
+| `catalogos` | CategoriaInsumo, CategoriaMaquinaria |
+| `vehiculos` | Vehiculo, Chofer, DocumentoVehiculo |
+| `ubicaciones` | Corralon, Deposito, Cuadrilla |
+| `organizacion` | Secretaria, Area, Evento |
+| `movimientos` | MovimientoInsumo, MovimientoMaquinaria, ComprobanteMovimiento, ComprobanteMovimientoMaquinaria |
+
+- **De los movimientos solo se registra la edición** (`protected static $recordEvents = ['updated']`):
+  el alta ya queda en `/transferencias-*` y son miles de filas. Los comprobantes sí
+  registran alta y baja (sin la ruta en disco ni el MIME).
+- **`Insumo::$actividadSinRegistrar = ['stock_actual']`**: el stock se recalcula desde los
+  movimientos, no es la edición de nadie. Sin eso, cada movimiento dejaría una línea.
+- Afuera: los catálogos fijos (`TipoMovimiento`, `TipoVehiculo`, `CategoriaLicencia`), la
+  tabla legada `empleados` y `EmpleadoMunicipal` (base externa de solo lectura).
+- **Los datos de apoyo de un test o un seeder van en `SinActividad::correr()`**: si no, el
+  corralón o el depósito que arma el `setUp()` aparecen como actividad y rompen los
+  conteos.
+
+### Nombre, contexto y enlace
+
+- `nombre()` y `contexto()` tienen un `match` por modelo ("Carga de Stock de Cemento" en
+  "Galpón 1 · Corralón Centro"). El corralón de un insumo o una maquinaria sale **del
+  depósito**: `insumos.id_corralon` está en `$fillable` pero la columna no existe.
+  `Deposito` también va por `match`: su accesor `nombre` arma "sector - deposito" y la
+  columna `sector` ya no existe.
+- `enUnaLinea()` colapsa saltos de línea y espacios de más: hay nombres cargados con
+  enters en la base.
+- `urlPanel()` arma el enlace **Ver** a la pantalla donde vive el registro
+  (`ActividadLegible::PANTALLAS`), solo si quien mira tiene acceso a ese módulo. No sale
+  si el registro ya no existe. Corralón y Cuadrilla no tienen pantalla: van sin enlace.
+
+### Pantalla
+
+- **Período**: botones Todo / Hoy / 7 días / 30 días / Elegir fechas; abre en los
+  **últimos 30 días**. "Elegir fechas" abre el panel de filtros (ahí viven desde / hasta)
+  y escribir una fecha a mano pasa el período a "Elegir fechas".
+- **Exportar a Excel** (`App\Exports\ActividadExport`): los mismos filtros que se ven, con
+  el detalle de los cambios en la última columna. Sin PDF (es un listado largo por
+  naturaleza; el tope de dompdf no lo haría).
+- Listado con separador por día, badge por acción, "tipo · en contexto", resumen de una
+  línea y "Ver detalle" con la tabla Campo / Antes / Después.
+
+### Acceso: `ACTIVIDAD_USUARIOS` en el `.env`
+
+No entra en la matriz de permisos. La ven **solo los ids de `users` que figuren en
+`ACTIVIDAD_USUARIOS`** (separados por coma), aunque sean Administradores; vacío = nadie,
+y el link tampoco aparece en el sidebar. `config/panel.php` + middleware
+`panel:actividad` (`App\Http\Middleware\VerificarPanel`) + `User::puedeVerPanel()`.
+⛔ Por id y no por nombre ni email. Tras cambiar el `.env` en el servidor:
+`php artisan optimize:clear` (y `config:cache` si se cachea).
+
+Tests: `tests/Feature/Actividad/ActividadTest.php`.
 
 ---
 

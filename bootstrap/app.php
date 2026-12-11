@@ -17,6 +17,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             \App\Http\Middleware\CerrarSesionInactivos::class,
         ]);
+
+        // Pantallas que van por el .env y no por la matriz de permisos (config/panel.php).
+        $middleware->alias([
+            'panel' => \App\Http\Middleware\VerificarPanel::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // La API responde siempre JSON (422 con errors, 404, 429), aunque falte el Accept.

@@ -31,8 +31,12 @@ class ApiUsuariosTest extends TestCase
         $this->clave = str_repeat('s', 64);
         config(['intranet.clave_servicio' => $this->clave, 'intranet.ips' => [], 'intranet.url' => 'http://intranet.test']);
 
-        $this->corralon = Corralon::create(['descripcion' => 'Corralón Centro']);
-        $this->deposito = Deposito::create(['deposito' => 'Galpón 1', 'id_corralon' => $this->corralon->id]);
+        // Los datos de apoyo no dejan actividad: el sujeto de estos tests es el usuario.
+        [$this->corralon, $this->deposito] = SinActividad::correr(function () {
+            $corralon = Corralon::create(['descripcion' => 'Corralón Centro']);
+
+            return [$corralon, Deposito::create(['deposito' => 'Galpón 1', 'id_corralon' => $corralon->id])];
+        });
     }
 
     private function api(string $metodo, string $uri, array $datos = [], ?string $clave = null)
@@ -245,6 +249,7 @@ class ApiUsuariosTest extends TestCase
         }
 
         $admin = SinActividad::correr(fn () => User::factory()->create(['id_rol' => 1]));
+        config(['panel.actividad' => [(string) $admin->id]]);  // la pantalla va por el .env
         Livewire::actingAs($admin)->test(\App\Livewire\Actividad::class)
             ->assertSee('Intranet · Pérez, Ana (DNI 20123456)');
     }
