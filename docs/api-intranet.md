@@ -1,7 +1,7 @@
 # API para la intranet municipal (`/api/intranet/v1`)
 
 Contrato general: `C:\xampp\htdocs\intranet\docs\integracion.md` §5. Esta guía documenta
-lo propio del Corralón: la forma de `GET alta/opciones` y los campos del alta.
+lo propio del Corralón: la forma de `GET alta/opciones`, los campos del alta y la edición.
 
 ## Puerta
 
@@ -19,9 +19,9 @@ controlador `App\Http\Controllers\Api\Intranet\UsuarioController`.
 ## Administradores: fuera de la API
 
 Es el equivalente del "superadmin" del contrato. Desde la API **no se crea** un usuario
-con rol Administrador (422 en `id_rol`), **no se activa ni desactiva** uno (422 en
-`activo`) y **no se le vincula el DNI** (422 en `email`): eso se hace a mano desde
-Usuarios en el corralón. `GET alta/opciones` no ofrece el rol Administrador. Cualquier
+con rol Administrador (422 en `id_rol`), **no se edita** uno ni se le da ese rol a otro
+(422 en `id_rol`), **no se activa ni desactiva** uno (422 en `activo`) y **no se le
+vincula el DNI** (422 en `email`): eso se hace a mano desde Usuarios en el corralón. `GET alta/opciones` no ofrece el rol Administrador. Cualquier
 `es_superadmin` o `acceso_todos_corralones` en el cuerpo se ignora.
 
 ## `GET alta/opciones`
@@ -90,6 +90,68 @@ Usuarios en el corralón. `GET alta/opciones` no ofrece el rol Administrador. Cu
   `permisos_globales.{modulo}` o `permisos_por_corralon.{id}.{modulo}`.
 - `201 {"id": n}` · `422 {"message", "errors": {"campo": ["mensaje"]}}`.
 
+## `GET usuarios/{dni}/edicion`
+
+Lo que necesita la intranet para abrir el **modal de edición** precargado: los campos de
+`POST usuarios` (sin `dni` ni clave) con lo que el usuario tiene hoy, **con la misma forma**,
+para que los pueda devolver tal cual en `PUT usuarios/{dni}`.
+
+```json
+{
+  "id": 7,
+  "name": "Carlos Gómez",
+  "email": "carlos@mercedes.gob.ar",
+  "id_rol": 2,
+  "permisos_globales": {"vehiculos": "ver", "choferes": "editar"},
+  "corralones_seleccionados": [1],
+  "permisos_por_corralon": {"1": {"insumos": "editar", "maquinarias": "ver"}},
+  "depositos_especificos": {"1": {"insumos": [3]}}
+}
+```
+
+- La matriz se lee como la lee la pantalla Usuarios: `permisos_globales` son los módulos
+  sin corralón (y Vehículos global); `permisos_por_corralon` trae solo los módulos con
+  permiso, con su nivel; `depositos_especificos` aparece solo donde el módulo está
+  limitado a ciertos depósitos.
+- `corralones_seleccionados`: los corralones elegidos del usuario (aunque no tengan
+  módulos) más los que tienen permisos, solo los que existen.
+- Sin permisos, las tres matrices vienen como objeto vacío `{}` (no `[]`).
+- `404 {"message": "No existe."}` si no hay usuario con ese DNI · `422` en `id_rol` si es
+  Administrador ("Desde la intranet no se puede editar a un Administrador.").
+
+## `PUT usuarios/{dni}`
+
+Edición **con la lógica del modal** (`GuardarUsuario`, como la pantalla Usuarios al
+editar): los campos de `POST usuarios` sin `dni` y con la clave **opcional**.
+
+```json
+{
+  "name": "Carlos A. Gómez",
+  "email": "carlos@mercedes.gob.ar",
+  "id_rol": 3,
+  "permisos_globales": {"eventos": "ver"},
+  "corralones_seleccionados": [2],
+  "permisos_por_corralon": {"2": {"vehiculos": "editar", "depositos": "ver"}},
+  "depositos_especificos": {"2": {"vehiculos": [8]}},
+  "actor": {"dni": 20123456, "nombre": "Pérez, Ana"}
+}
+```
+
+- `200 {"id": n}` · `404` · `422 {"message", "errors"}` con los nombres de campo del
+  modal: las mismas reglas y las mismas revisiones de la matriz que el alta.
+- Sin `password` (o vacía), queda la que tiene; con `password` hace falta
+  `password_confirmation` y al menos 8 caracteres (422 en `password`).
+- `email` único sin contar al propio usuario (422 en `email`: "Este email ya está
+  registrado").
+- La **matriz va entera**, como la guarda la pantalla: lo que no se manda queda sin
+  acceso, y los corralones que no vienen se quitan. Lo que no cambia no se toca (no deja
+  Actividad).
+- `dni` y `activo` se ignoran: tienen sus propios pedidos (`vinculo` y `estado`).
+- Un Administrador no se edita (`422` en `id_rol`, el mismo mensaje que la precarga) y a
+  nadie se le da el rol Administrador (`422` en `id_rol`: "Desde la intranet no se puede
+  dar el rol Administrador."). Pasa por las guardas de `GuardarUsuario` (siempre queda
+  un Administrador activo).
+
 ## Los demás
 
 | Pedido | Cuerpo | Respuestas |
@@ -103,7 +165,8 @@ Usuarios en el corralón. `GET alta/opciones` no ofrece el rol Administrador. Cu
 Todo lo que escribe la API queda en Actividad (`activity_log`) con `causer` nulo y
 `properties.origen = "intranet"`, `actor_dni`, `actor_nombre`; la pantalla `/actividad`
 lo muestra como **"Intranet · Pérez, Ana (DNI 20123456)"**. El alta deja un registro del
-usuario y uno por cada permiso.
+usuario y uno por cada permiso; la edición, uno por cada cambio (del usuario y de cada
+permiso que se agrega, cambia de nivel o se quita).
 
 ## SSO
 

@@ -21,7 +21,9 @@ class ApiUsuariosTest extends TestCase
     private const ACTOR = ['dni' => 20123456, 'nombre' => 'Pérez, Ana'];
 
     private string $clave;
+
     private Corralon $corralon;
+
     private Deposito $deposito;
 
     protected function setUp(): void
@@ -252,6 +254,222 @@ class ApiUsuariosTest extends TestCase
         config(['panel.actividad' => [(string) $admin->id]]);  // la pantalla va por el .env
         Livewire::actingAs($admin)->test(\App\Livewire\Actividad::class)
             ->assertSee('Intranet · Pérez, Ana (DNI 20123456)');
+    }
+
+    // ---------------------------------------------------------------- edición
+
+    /** Un usuario (Visualizador) creado por la API, con corralón, depósito y módulos. */
+    private function usuarioConPermisos(): User
+    {
+        $c = (string) $this->corralon->id;
+        $this->api('POST', 'usuarios', $this->alta([
+            'permisos_globales' => ['vehiculos' => 'ver', 'choferes' => 'editar'],
+            'permisos_por_corralon' => [$c => ['insumos' => 'editar', 'maquinarias' => 'ver']],
+            'depositos_especificos' => [$c => ['insumos' => [$this->deposito->id]]],
+        ]))->assertCreated();
+
+        Activity::query()->delete();
+
+        return User::where('dni', 30111222)->sole();
+    }
+
+    private function permisosDe(User $u): array
+    {
+        return $u->permisos()->orderBy('modulo')->orderBy('id_corralon')->get()
+            ->map(fn ($p) => [$p->modulo, $p->id_corralon, $p->id_deposito, $p->nivel_acceso])->all();
+    }
+
+    public function test_edicion_precarga_los_campos_del_alta_con_lo_que_tiene_hoy(): void
+    {
+        $u = $this->usuarioConPermisos();
+        $c = $this->corralon->id;
+
+        $this->api('GET', 'usuarios/30111222/edicion')->assertOk()->assertExactJson([
+            'id' => $u->id,
+            'name' => 'Carlos Gómez',
+            'email' => 'carlos@mercedes.gob.ar',
+            'id_rol' => 2,
+            'permisos_globales' => ['vehiculos' => 'ver', 'choferes' => 'editar'],
+            'corralones_seleccionados' => [$c],
+            'permisos_por_corralon' => [(string) $c => ['insumos' => 'editar', 'maquinarias' => 'ver']],
+            'depositos_especificos' => [(string) $c => ['insumos' => [$this->deposito->id]]],
+        ]);
+    }
+
+    public function test_edicion_sin_permisos_devuelve_objetos_vacios_y_conserva_corralones_sin_modulos(): void
+    {
+        $otro = SinActividad::correr(fn () => Corralon::create(['descripcion' => 'Norte']));
+        User::factory()->create(['dni' => 30111222, 'id_rol' => 2, 'corralones_permitidos' => [$otro->id, 9999]]);
+
+        $r = $this->api('GET', 'usuarios/30111222/edicion')->assertOk();
+        $this->assertStringContainsString('"permisos_globales":{}', $r->getContent());
+        $this->assertStringContainsString('"permisos_por_corralon":{}', $r->getContent());
+        $this->assertStringContainsString('"depositos_especificos":{}', $r->getContent());
+        $this->assertSame([$otro->id], $r->json('corralones_seleccionados'));  // el que no existe no va
+    }
+
+    public function test_lo_precargado_devuelto_tal_cual_no_cambia_nada(): void
+    {
+        $u = $this->usuarioConPermisos();
+        $antes = $this->permisosDe($u);
+        $clave = $u->password;
+
+        $precarga = $this->api('GET', 'usuarios/30111222/edicion')->json();
+        unset($precarga['id']);
+        $this->api('PUT', 'usuarios/30111222', $precarga + ['actor' => self::ACTOR])
+            ->assertOk()->assertExactJson(['id' => $u->id]);
+
+        $this->assertSame($antes, $this->permisosDe($u->fresh()));
+        $this->assertSame($clave, $u->fresh()->password);
+        $this->assertSame(0, Activity::count());
+    }
+
+    public function test_edicion_y_put_de_un_dni_que_no_existe_dan_404(): void
+    {
+        $this->api('GET', 'usuarios/99999999/edicion')->assertNotFound()->assertExactJson(['message' => 'No existe.']);
+        $this->api('PUT', 'usuarios/99999999', $this->edicion())->assertNotFound()->assertExactJson(['message' => 'No existe.']);
+    }
+
+    public function test_un_administrador_no_se_edita_desde_la_intranet(): void
+    {
+        $admin = User::factory()->create(['dni' => 30111222, 'id_rol' => 1, 'name' => 'Admin']);
+        User::factory()->create(['id_rol' => 1]);  // aunque haya otro administrador
+
+        $this->api('GET', 'usuarios/30111222/edicion')->assertStatus(422)
+            ->assertJsonPath('errors.id_rol.0', 'Desde la intranet no se puede editar a un Administrador.');
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['id_rol' => 2]))->assertStatus(422)
+            ->assertJsonPath('errors.id_rol.0', 'Desde la intranet no se puede editar a un Administrador.');
+
+        $this->assertSame('Admin', $admin->fresh()->name);
+        $this->assertTrue($admin->fresh()->esAdministrador());
+    }
+
+    public function test_desde_la_intranet_no_se_da_el_rol_administrador(): void
+    {
+        $u = $this->usuarioConPermisos();
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['id_rol' => 1]))->assertStatus(422)
+            ->assertJsonPath('errors.id_rol.0', 'Desde la intranet no se puede dar el rol Administrador.');
+        $this->assertSame(2, $u->fresh()->id_rol);
+    }
+
+    private function edicion(array $extra = []): array
+    {
+        return array_merge([
+            'name' => 'Carlos Gómez',
+            'email' => 'carlos@mercedes.gob.ar',
+            'id_rol' => 2,
+            'actor' => self::ACTOR,
+        ], $extra);
+    }
+
+    public function test_put_cambia_nombre_rol_corralones_y_permisos_con_la_logica_de_la_pantalla(): void
+    {
+        $u = $this->usuarioConPermisos();
+        $rol = SinActividad::correr(fn () => Rol::create(['nombre' => 'Encargado', 'descripcion' => 'Encargado']));
+        [$otro, $galpon] = SinActividad::correr(function () {
+            $c = Corralon::create(['descripcion' => 'Norte']);
+
+            return [$c, Deposito::create(['deposito' => 'Galpón N', 'id_corralon' => $c->id])];
+        });
+        $o = (string) $otro->id;
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion([
+            'name' => 'Carlos A. Gómez',
+            'id_rol' => $rol->id,
+            'dni' => 11111111,        // se ignora: tiene su propio pedido
+            'activo' => false,        // se ignora: tiene su propio pedido
+            'permisos_globales' => ['eventos' => 'ver'],
+            'permisos_por_corralon' => [$o => ['vehiculos' => 'editar', 'depositos' => 'ver']],
+            'depositos_especificos' => [$o => ['vehiculos' => [$galpon->id]]],
+        ]))->assertOk()->assertExactJson(['id' => $u->id]);
+
+        $u->refresh();
+        $this->assertSame('Carlos A. Gómez', $u->name);
+        $this->assertSame($rol->id, $u->id_rol);
+        $this->assertSame(30111222, $u->dni);
+        $this->assertTrue($u->activo);
+        $this->assertFalse($u->acceso_todos_corralones);
+        $this->assertSame([$otro->id], $u->corralones_permitidos);  // se suma solo; el anterior se quita
+        $this->assertSame([
+            ['depositos', $otro->id, null, 'ver'],
+            ['eventos', null, null, 'ver'],
+            ['vehiculos', $otro->id, $galpon->id, 'editar'],
+        ], $this->permisosDe($u));
+        $this->assertTrue($u->puedeEditarEnModulo('vehiculos', $otro->id, $galpon->id));
+        $this->assertFalse($u->tieneAccesoAModulo('insumos'));
+    }
+
+    public function test_put_sin_clave_conserva_la_clave_y_con_clave_la_cambia(): void
+    {
+        $u = $this->usuarioConPermisos();
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['password' => '', 'password_confirmation' => '']))->assertOk();
+        $this->assertTrue(Hash::check('clave-segura', $u->fresh()->password));
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['password' => 'otra-clave-nueva', 'password_confirmation' => 'distinta']))
+            ->assertStatus(422)->assertJsonPath('errors.password.0', 'Las contraseñas no coinciden');
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['password' => 'corta', 'password_confirmation' => 'corta']))
+            ->assertStatus(422)->assertJsonValidationErrors(['password']);
+        $this->assertTrue(Hash::check('clave-segura', $u->fresh()->password));
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['password' => 'otra-clave-nueva', 'password_confirmation' => 'otra-clave-nueva']))->assertOk();
+        $this->assertTrue(Hash::check('otra-clave-nueva', $u->fresh()->password));
+    }
+
+    public function test_put_valida_con_los_campos_del_modal_y_el_email_unico_sin_contar_al_propio(): void
+    {
+        $this->usuarioConPermisos();
+        User::factory()->create(['email' => 'ocupado@x.com']);
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['email' => 'ocupado@x.com']))->assertStatus(422)
+            ->assertJsonPath('errors.email.0', 'Este email ya está registrado');
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['name' => '', 'id_rol' => 999]))->assertStatus(422)
+            ->assertJsonValidationErrors(['name', 'id_rol']);
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['permisos_globales' => ['insumos' => 'ver']]))
+            ->assertStatus(422)->assertJsonValidationErrors(['permisos_globales']);
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['permisos_por_corralon' => ['9999' => ['insumos' => 'ver']]]))
+            ->assertStatus(422)->assertJsonValidationErrors(['corralones_seleccionados']);
+
+        // Su propio email no choca consigo mismo.
+        $this->api('PUT', 'usuarios/30111222', $this->edicion())->assertOk();
+        $this->assertSame('carlos@mercedes.gob.ar', User::where('dni', 30111222)->value('email'));
+    }
+
+    public function test_put_sin_clave_de_servicio_da_401_y_sin_actor_422(): void
+    {
+        $u = $this->usuarioConPermisos();
+
+        $this->api('GET', 'usuarios/30111222/edicion', [], 'otra-clave')->assertStatus(401);
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['name' => 'X']), 'otra-clave')
+            ->assertStatus(401)->assertExactJson(['message' => 'No autorizado.']);
+        $this->api('PUT', 'usuarios/30111222', $this->edicion(['name' => 'X', 'actor' => null]))
+            ->assertStatus(422)->assertJsonValidationErrors(['actor']);
+        $this->assertSame('Carlos Gómez', $u->fresh()->name);
+    }
+
+    public function test_la_edicion_queda_en_actividad_como_hecha_desde_la_intranet(): void
+    {
+        $this->usuarioConPermisos();
+        $c = (string) $this->corralon->id;
+
+        $this->api('PUT', 'usuarios/30111222', $this->edicion([
+            'name' => 'Carlos A. Gómez',
+            'permisos_globales' => ['vehiculos' => 'ver', 'choferes' => 'editar'],
+            'permisos_por_corralon' => [$c => ['insumos' => 'editar']],
+            'depositos_especificos' => [$c => ['insumos' => [$this->deposito->id]]],
+        ]))->assertOk();
+
+        $actividades = Activity::all();
+        $this->assertCount(2, $actividades);  // el nombre y el permiso que se quitó (maquinarias)
+        $this->assertSame(['updated', 'deleted'], $actividades->pluck('event')->all());
+        $this->assertSame(['name' => 'Carlos A. Gómez'], $actividades[0]->properties['attributes']);
+        foreach ($actividades as $a) {
+            $this->assertNull($a->causer_id);
+            $this->assertSame('intranet', $a->properties['origen']);
+            $this->assertSame(20123456, $a->properties['actor_dni']);
+            $this->assertSame('Pérez, Ana', $a->properties['actor_nombre']);
+        }
     }
 
     // ---------------------------------------------------------------- vínculo

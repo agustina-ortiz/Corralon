@@ -15,6 +15,8 @@ Route::prefix('intranet/v1')->name('api.intranet.v1.')
         Route::get('alta/opciones', [UsuarioController::class, 'opciones'])->name('alta.opciones');
         Route::post('usuarios', [UsuarioController::class, 'crear'])->name('usuarios.crear');
         Route::get('usuarios/{dni}', [UsuarioController::class, 'ver'])->where('dni', '[0-9]{1,9}')->name('usuarios.ver');
+        Route::get('usuarios/{dni}/edicion', [UsuarioController::class, 'edicion'])->where('dni', '[0-9]{1,9}')->name('usuarios.edicion');
+        Route::put('usuarios/{dni}', [UsuarioController::class, 'editar'])->where('dni', '[0-9]{1,9}')->name('usuarios.editar');
         Route::patch('usuarios/{dni}/vinculo', [UsuarioController::class, 'vincular'])->where('dni', '[0-9]{1,9}')->name('usuarios.vinculo');
         Route::patch('usuarios/{dni}/estado', [UsuarioController::class, 'estado'])->where('dni', '[0-9]{1,9}')->name('usuarios.estado');
     });

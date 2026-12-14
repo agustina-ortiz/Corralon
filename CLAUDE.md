@@ -111,7 +111,7 @@ routes/
 | `/documentos-vehiculo/{id}/descargar` | DocumentoVehiculoController@descargar | autenticado + acceso al vehículo |
 | `/actividad` | Actividad (solo lectura: quién creó/editó/eliminó qué) | `ACTIVIDAD_USUARIOS` del `.env` (fuera de la matriz) |
 | `/sso/ingresar?ticket=` | Intranet\IngresoSso (SSO por ticket, `throttle:30,1`) | público |
-| `/api/intranet/v1/*` | Api\Intranet\UsuarioController (`alta/opciones`, `usuarios/{dni}`, `POST usuarios`, `PATCH usuarios/{dni}/vinculo` y `/estado`) | clave de servicio + IPs (`ClaveServicioIntranet`), `throttle:60,1` |
+| `/api/intranet/v1/*` | Api\Intranet\UsuarioController (`alta/opciones`, `usuarios/{dni}`, `POST usuarios`, `usuarios/{dni}/edicion`, `PUT usuarios/{dni}`, `PATCH usuarios/{dni}/vinculo` y `/estado`) | clave de servicio + IPs (`ClaveServicioIntranet`), `throttle:60,1` |
 
 ---
 
@@ -644,7 +644,8 @@ Tests: `tests/Feature/Actividad/ActividadTest.php`.
 ## Integración con la intranet municipal
 
 Contrato: `C:\xampp\htdocs\intranet\docs\integracion.md` (§5). Guía propia y forma de `alta/opciones`: `docs/api-intranet.md`. Config en `config/intranet.php` (`INTRANET_URL`, `INTRANET_CLAVE_SERVICIO`, `INTRANET_IPS`; IPs vacías = no se controla).
-- Desde la API **no se crea, ni se activa/desactiva, ni se vincula un Administrador** (decisión conservadora).
+- Desde la API **no se crea, ni se edita, ni se activa/desactiva, ni se vincula un Administrador**, ni se le da ese rol a nadie (decisión conservadora).
+- Edición desde la intranet (N37 de la intranet, 2026-12-14): `GET usuarios/{dni}/edicion` precarga los campos del alta y `PUT usuarios/{dni}` guarda con `GuardarUsuario` (sin `dni` ni `activo`; clave opcional). Forma en `docs/api-intranet.md`.
 - Lo hecho por la API queda en Actividad sin causer, con `properties` `origen=intranet`, `actor_dni`, `actor_nombre` ("Intranet · Nombre (DNI n)"), vía `ActorIntranet::registrando()`.
 - Actividad (spec 38 del kit): `RegistraActividad` en el modelo; lo masivo (seeders, comandos, `db:seed`/`migrate` desde artisan) corre en `SinActividad::correr()`.
 

@@ -22,9 +22,9 @@ use Illuminate\Validation\ValidationException;
  * intranet/docs/integracion.md §5). La protege `ClaveServicioIntranet`: sin Sanctum ni
  * sesión.
  *
- * El alta delega en `GuardarUsuario` —la misma lógica y las mismas reglas que el modal
- * de Usuarios— con los mismos nombres de campo. Desde acá **nunca se crea un
- * Administrador** ni se activa, desactiva o vincula uno (decisión conservadora: el
+ * El alta y la edición delegan en `GuardarUsuario` —la misma lógica y las mismas reglas
+ * que el modal de Usuarios— con los mismos nombres de campo. Desde acá **nunca se crea
+ * un Administrador** ni se edita, activa, desactiva o vincula uno, ni se le da ese rol a nadie (decisión conservadora: el
  * Administrador del corralón ve y edita todo). Todo lo que escribe queda en la
  * Actividad con el actor de la intranet.
  */
@@ -104,25 +104,8 @@ class UsuarioController extends Controller
         unset($reglas['activo']);  // un alta desde la intranet nace activa
         // El DNI es obligatorio: es lo que vincula a la persona con la intranet.
         $reglas['dni'] = 'required|'.$reglas['dni'];
-        $reglas += [
-            'corralones_seleccionados' => 'nullable|array',
-            'corralones_seleccionados.*' => 'integer',
-            'permisos_globales' => 'nullable|array',
-            'permisos_globales.*' => 'in:ver,editar',
-            'permisos_por_corralon' => 'nullable|array',
-            'permisos_por_corralon.*' => 'array',
-            'permisos_por_corralon.*.*' => 'in:ver,editar',
-            'depositos_especificos' => 'nullable|array',
-            'depositos_especificos.*' => 'array',
-            'depositos_especificos.*.*' => 'array',
-            'depositos_especificos.*.*.*' => 'integer',
-        ];
 
-        $datos = Validator::make($request->all(), $reglas, GuardarUsuario::mensajes() + [
-            'dni.required' => __('intranet.errores.dni_obligatorio'),
-            'permisos_globales.*.in' => __('intranet.errores.nivel_desconocido'),
-            'permisos_por_corralon.*.*.in' => __('intranet.errores.nivel_desconocido'),
-        ], __('intranet.atributos'))->validate();
+        $datos = $this->validar($request, $reglas);
 
         if (Rol::whereKey($datos['id_rol'])->value('nombre') === 'Administrador') {
             throw ValidationException::withMessages(['id_rol' => __('intranet.errores.administrador_alta')]);
@@ -140,6 +123,81 @@ class UsuarioController extends Controller
         ] + $matriz));
 
         return response()->json(['id' => $usuario->id], 201);
+    }
+
+    /**
+     * Lo que necesita la intranet para precargar el modal de edición: los campos del
+     * alta (sin `dni` ni clave) con lo que el usuario tiene hoy, con la misma forma que
+     * recibe `POST usuarios`, para que pueda devolverlos tal cual en `PUT usuarios/{dni}`.
+     * La matriz se lee como la lee la pantalla (`AbmUsuarios::cargarPermisosUsuario`).
+     */
+    public function edicion(int $dni): JsonResponse
+    {
+        $usuario = $this->buscarEditable($dni);
+
+        $globales = [];
+        $porCorralon = [];
+        $depositos = [];
+        foreach ($usuario->permisos()->orderBy('id')->get() as $permiso) {
+            if (UsuarioPermiso::esPermisoGlobal($permiso->modulo, $permiso->id_corralon)) {
+                $globales[$permiso->modulo] = $permiso->nivel_acceso;
+            } elseif ($permiso->id_corralon) {
+                $porCorralon[(int) $permiso->id_corralon][$permiso->modulo] = $permiso->nivel_acceso;
+                if ($permiso->id_deposito) {
+                    $depositos[(int) $permiso->id_corralon][$permiso->modulo][] = (int) $permiso->id_deposito;
+                }
+            }
+        }
+
+        // Los corralones elegidos (aunque no tengan módulos) más los que tienen permisos,
+        // solo los que existen: devueltos tal cual, el PUT no da 422 por uno borrado.
+        $corralones = array_values(array_unique(array_map('intval', array_merge(
+            $usuario->corralones_permitidos ?? [], array_keys($porCorralon)
+        ))));
+        $corralones = Corralon::whereIn('id', $corralones)->orderBy('id')->pluck('id')->all();
+
+        return response()->json([
+            'id' => $usuario->id,
+            'name' => $usuario->name,
+            'email' => $usuario->email,
+            'id_rol' => $usuario->id_rol,
+            'permisos_globales' => (object) $globales,
+            'corralones_seleccionados' => $corralones,
+            'permisos_por_corralon' => (object) $porCorralon,
+            'depositos_especificos' => (object) $depositos,
+        ]);
+    }
+
+    /**
+     * Edición con la lógica y las reglas del modal (`GuardarUsuario`, como AbmUsuarios con
+     * el id): los campos del alta sin `dni` y con la clave opcional (sin `password`,
+     * queda la que tiene). El DNI y el estado no se tocan: tienen sus propios pedidos. La
+     * matriz se manda entera: lo que no viene queda sin acceso, como en la pantalla.
+     */
+    public function editar(Request $request, int $dni, GuardarUsuario $guardarUsuario): JsonResponse
+    {
+        $actor = $this->actor($request);
+        $usuario = $this->buscarEditable($dni);
+
+        $reglas = GuardarUsuario::reglas($usuario->id, $request->input('password') ?: null);
+        unset($reglas['activo'], $reglas['dni']);  // tienen sus propios pedidos
+
+        $datos = $this->validar($request, $reglas);
+
+        if (Rol::whereKey($datos['id_rol'])->value('nombre') === 'Administrador') {
+            $this->rechazar('id_rol', __('intranet.errores.administrador_rol'));
+        }
+
+        $matriz = $this->matriz($datos);
+
+        $actor->registrando(fn () => $guardarUsuario->ejecutar($usuario, [
+            'name' => $datos['name'],
+            'email' => $datos['email'],
+            'id_rol' => $datos['id_rol'],
+            'password' => $datos['password'] ?? null,
+        ] + $matriz));
+
+        return response()->json(['id' => $usuario->id]);
     }
 
     public function vincular(Request $request, int $dni, VincularDniUsuario $vincular): JsonResponse
@@ -168,6 +226,36 @@ class UsuarioController extends Controller
     }
 
     // ----- Apoyo -------------------------------------------------------------
+
+    /**
+     * Valida el alta o la edición con las reglas del modal (`$reglas`) más las de la
+     * matriz de permisos, con los mensajes del modal.
+     *
+     * @param  array<string, string>  $reglas
+     * @return array<string, mixed>
+     */
+    private function validar(Request $request, array $reglas): array
+    {
+        $reglas += [
+            'corralones_seleccionados' => 'nullable|array',
+            'corralones_seleccionados.*' => 'integer',
+            'permisos_globales' => 'nullable|array',
+            'permisos_globales.*' => 'in:ver,editar',
+            'permisos_por_corralon' => 'nullable|array',
+            'permisos_por_corralon.*' => 'array',
+            'permisos_por_corralon.*.*' => 'in:ver,editar',
+            'depositos_especificos' => 'nullable|array',
+            'depositos_especificos.*' => 'array',
+            'depositos_especificos.*.*' => 'array',
+            'depositos_especificos.*.*.*' => 'integer',
+        ];
+
+        return Validator::make($request->all(), $reglas, GuardarUsuario::mensajes() + [
+            'dni.required' => __('intranet.errores.dni_obligatorio'),
+            'permisos_globales.*.in' => __('intranet.errores.nivel_desconocido'),
+            'permisos_por_corralon.*.*.in' => __('intranet.errores.nivel_desconocido'),
+        ], __('intranet.atributos'))->validate();
+    }
 
     /** El administrador de la intranet que hace el pedido. Sin un actor válido, 422 en `actor`. */
     private function actor(Request $request): ActorIntranet
@@ -239,6 +327,17 @@ class UsuarioController extends Controller
     private function buscar(int $dni): User
     {
         return User::where('dni', $dni)->first() ?? $this->noExiste();
+    }
+
+    /** Como `buscar`, pero un Administrador no se edita desde la intranet: 422 en `id_rol`. */
+    private function buscarEditable(int $dni): User
+    {
+        $usuario = $this->buscar($dni);
+        if ($usuario->esAdministrador()) {
+            $this->rechazar('id_rol', __('intranet.errores.administrador_edicion'));
+        }
+
+        return $usuario;
     }
 
     private function validarDni(int $dni): void

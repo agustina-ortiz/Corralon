@@ -18,6 +18,8 @@ return [
         'administrador_alta' => 'Desde la intranet no se pueden crear usuarios Administradores.',
         'administrador_estado' => 'Desde la intranet no se puede activar ni desactivar a un Administrador.',
         'administrador_vinculo' => 'Desde la intranet no se puede vincular a un Administrador.',
+        'administrador_edicion' => 'Desde la intranet no se puede editar a un Administrador.',
+        'administrador_rol' => 'Desde la intranet no se puede dar el rol Administrador.',
         'email_con_otro_dni' => 'Ese usuario ya está vinculado a otro DNI (:dni).',
         'dni_en_otro_usuario' => 'Ese DNI ya está en otro usuario.',
         'modulo_desconocido' => 'El corralón no tiene estos módulos: :modulos.',
